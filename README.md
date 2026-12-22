@@ -69,23 +69,24 @@ Environment variables:
 | --- | --- | --- |
 | `DATABASE_URL` | `file:/data/demo.db` | SQLite database location (mount a persistent volume at `/data` in Docker) |
 | `AUTH_SECRET` | random per container | Fixed session/encryption secret; also encrypts the remote data snapshot |
-| `HF_TOKEN` | unset | Optional: Hugging Face token with write access to the private snapshot dataset (SnapDeploy persistence) |
+| `HF_TOKEN` | unset | Optional: Hugging Face token with write access to the private snapshot dataset (Railway/HF persistence) |
 | `HF_DATA_REPO` | `Hariscool/bank-of-america-dbs-demo-data` | Private dataset used for encrypted SQLite + uploads snapshots |
 | `PORT` | `7860` | Application port |
 
 The container applies the Prisma schema, seeds the demo data, and starts Next.js on port `7860`.
 
-## Live deployment (SnapDeploy — free Docker host)
+## Live deployment (Railway — free Docker host)
 
-Live demo: <https://bank-of-america-dbs-demo.containers.snapdeploy.app>
+Live demo: <https://bank-of-america-dbs-demo-production.up.railway.app>
 
-The public repository `https://github.com/Haris-Ahmed83/bank-of-america-dbs-demo` is connected to **SnapDeploy** and deployed from `Dockerfile` (2-stage build, fits the free Small 512 MB container limit of 2 stages). Every push to `main` triggers a redeploy.
+The public repository `https://github.com/harisbz987-wq/bank-of-america-dbs-demo` is connected to **Railway** and deployed from `Dockerfile` on the Free plan. Pushes to `main` redeploy automatically once the Railway GitHub App has access to the repository.
 
-- Free plan: 1 container, 512 MB RAM, 100 hours/month, no credit card; sleeps after ~15 minutes idle and wakes on the next request (~60–90 s).
-- Runtime env: `AUTH_SECRET` (fixed secret), `NODE_ENV=production`, `BREVO_API_KEY`, `EMAIL_FROM`, `EMAIL_FROM_NAME`, `EMAIL_DEMO_MODE`, `HF_TOKEN`.
-- On boot the entrypoint restores the latest encrypted snapshot (when `HF_TOKEN` is set), runs `prisma db push --skip-generate`, starts Next.js on `$PORT`, seeds the demo data through `/api/admin/seed`, then runs an encrypted background snapshot sync every few seconds.
-- Free containers have ephemeral disk, so the SQLite database (`/data/demo.db`) and uploaded files would reset on wake/restart/redeploy. To survive that, `scripts/data-sync.mjs` keeps an AES-256-GCM encrypted copy (key derived from `AUTH_SECRET`) of the DB and `.data/uploads` in the private Hugging Face dataset `Hariscool/bank-of-america-dbs-demo-data` and restores it before boot.
-- Deploy API: `POST https://snapdeploy.dev/api/mobile/deploy` with header `X-API-Key: <SNAPDEPLOY_API_KEY>` and JSON `{ "repo": "Haris-Ahmed83/bank-of-america-dbs-demo", "name": "bank-of-america-dbs-demo", "branch": "main", "size": "small", "env": { "AUTH_SECRET": "...", "NODE_ENV": "production" } }`.
+- Free plan: $5/month usage credit, no credit card, 1 project with up to 3 services, up to 1 vCPU / 0.5 GB RAM per service, `*.up.railway.app` domain. Services sleep after 5–10 minutes without outbound traffic and wake on the next request.
+- Build/run settings: Dockerfile builder, health check `/login`, `PORT=3000` (Railway's proxy routes to the container port).
+- Runtime env: `AUTH_SECRET` (fixed secret — must match the snapshot encryption key), `NODE_ENV=production`, `PORT=3000`, `BREVO_API_KEY`, `EMAIL_FROM`, `EMAIL_FROM_NAME`, `EMAIL_DEMO_MODE`, `EMAIL_PROVIDER`, `HF_TOKEN`.
+- On boot the entrypoint restores the latest encrypted snapshot (when `HF_TOKEN` is set), runs `prisma db push --skip-generate`, starts Next.js on `$PORT`, seeds the demo data through `/api/admin/seed`, then watches for local DB/upload changes and syncs snapshots.
+- Containers have an ephemeral filesystem, so the SQLite database (`/data/demo.db`) and uploaded files would reset on sleep/restart/redeploy. To survive that, `scripts/data-sync.mjs` keeps an AES-256-GCM encrypted copy (key derived from `AUTH_SECRET`) of the DB and `.data/uploads` in the private Hugging Face dataset `Hariscool/bank-of-america-dbs-demo-data` and restores it before boot. The watcher only computes local fingerprints while idle, so an unused service can sleep and save Railway usage credit; every change is uploaded within a couple of seconds.
+- The previous SnapDeploy container was stopped after the Railway migration to avoid two hosts writing to the same snapshot dataset.
 
 ## Email verification (OTP via Brevo)
 
