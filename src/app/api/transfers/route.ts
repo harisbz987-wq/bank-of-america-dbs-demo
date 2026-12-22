@@ -4,7 +4,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { notify } from "@/lib/notify";
 import { createOtp } from "@/lib/otp";
-import { cbsLookupAccount } from "@/lib/cbs";
+import { resolveTransferRecipient } from "@/lib/transfer-recipient";
 import { z } from "zod";
 import crypto from "crypto";
 
@@ -36,7 +36,9 @@ export async function POST(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (user.role !== "CUSTOMER") return NextResponse.json({ error: "Only customers can transfer funds." }, { status: 403 });
-  const body = schema.parse(await req.json());
+  const parsed = schema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) return NextResponse.json({ error: "Invalid transfer request. Enter a source account, destination account or phone, and a positive amount." }, { status: 400 });
+  const body = parsed.data;
   const amountPaisa = Math.round(body.amount * 100);
   if (amountPaisa <= 0) return NextResponse.json({ error: "Invalid amount." }, { status: 400 });
   if (amountPaisa > 20000000) return NextResponse.json({ error: "Amount exceeds per-transaction limit (PKR 200,000 demo limit)." }, { status: 400 });
@@ -51,23 +53,19 @@ export async function POST(req: Request) {
   if (!from || from.userId !== user.id) return NextResponse.json({ error: "Source account not found." }, { status: 404 });
   if (from.status !== "ACTIVE") return NextResponse.json({ error: "Source account is not active." }, { status: 400 });
 
-  const toAcct = await cbsLookupAccount(body.toAccountNumber.trim());
-  if (!toAcct) return NextResponse.json({ error: "Beneficiary account was not found in this bank (same-bank transfers only)." }, { status: 404 });
-  if (toAcct.status !== "ACTIVE") return NextResponse.json({ error: "Destination account is not active." }, { status: 400 });
+  // Destination can be a typed account number or a registered phone number.
+  // The account holder's real name is stored on the transfer for verification.
+  const lookup = await resolveTransferRecipient(body.toAccountNumber, { id: user.id, fullName: user.fullName });
+  if (lookup.error || lookup.matches.length === 0) {
+    return NextResponse.json({ error: lookup.error || "Destination account was not found." }, { status: lookup.status || 404 });
+  }
+  const recipient = lookup.matches[0];
+  const toAcct = await prisma.cbsAccount.findUnique({ where: { accountNumber: recipient.accountNumber } });
+  if (!toAcct) return NextResponse.json({ error: "Destination account was not found." }, { status: 404 });
   if (toAcct.id === from.id) return NextResponse.json({ error: "Source and destination accounts cannot be the same." }, { status: 400 });
   if (from.availableBalance < amountPaisa) return NextResponse.json({ error: "Insufficient available balance (per CBS)." }, { status: 400 });
 
-  // Transfers to another of the customer's own accounts do not need a beneficiary.
-  // Any other destination must be a saved, active beneficiary (SRS FR-TRF-003).
-  const isOwnAccount = toAcct.userId === user.id;
-  let toTitle: string;
-  if (isOwnAccount) {
-    toTitle = user.fullName;
-  } else {
-    const ben = await prisma.beneficiary.findFirst({ where: { userId: user.id, accountNumber: toAcct.accountNumber, status: "ACTIVE" } });
-    if (!ben) return NextResponse.json({ error: "Please add this account as a beneficiary first (same-bank beneficiary required)." }, { status: 400 });
-    toTitle = ben.accountTitle;
-  }
+  const toTitle = recipient.accountTitle;
   const transfer = await prisma.transferRequest.create({
     data: {
       idempotencyKey: body.idempotencyKey,
@@ -87,7 +85,7 @@ export async function POST(req: Request) {
   const meta = transferMetaHash({ fromAccountId: from.id, toAccountNumber: toAcct.accountNumber, amountPaisa, idempotencyKey: body.idempotencyKey });
   const otp = await createOtp(user.id, "TRANSFER", { transferId: transfer.id, meta });
   await audit({ actorId: user.id, actorRole: user.role, action: "TRANSFER_INITIATED", entityType: "TransferRequest", entityId: transfer.id, details: { from: from.accountNumber, to: toAcct.accountNumber, amountPaisa, idempotencyKey: body.idempotencyKey } });
-  await notify(user.id, "TRANSFER_OTP", "Transfer OTP (Demo)", `Your OTP for transfer of PKR ${(amountPaisa/100).toFixed(2)} to ${toAcct.accountNumber} is ${otp.code}. It expires in 5 minutes. (Demo: no real SMS sent.)`);
+  await notify(user.id, "TRANSFER_OTP", "Transfer OTP (Demo)", `Your OTP for transfer of PKR ${(amountPaisa/100).toFixed(2)} from account ${from.accountNumber} to ${toTitle} (${toAcct.accountNumber}) is ${otp.code}. It expires in 5 minutes. (Demo: no real SMS sent.)`);
 
   return NextResponse.json({
     transfer,

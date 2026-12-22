@@ -54,12 +54,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     description: transfer.note || (isOwnAccount ? "Transfer between own accounts" : "Same-bank transfer"),
   });
 
+  const amountText = `Rs ${(transfer.amount / 100).toLocaleString("en-PK", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
   if (!result.ok) {
     const reason = result.reason;
     const updated = await prisma.transferRequest.update({ where: { id }, data: { status: "FAILED", failureReason: reason } });
     await prisma.transferStatusHistory.create({ data: { transferId: id, fromStatus: "SUBMITTED_TO_CBS", toStatus: "FAILED", note: `CBS error: ${reason}` } });
     await audit({ actorId: user.id, actorRole: user.role, action: "TRANSFER_FAILED", entityType: "TransferRequest", entityId: id, details: { reason } });
-    await notify(user.id, "TRANSFER", "Transfer failed", `Your transfer to ${transfer.toAccountNumber} failed: ${reason}.`);
+    await notify(user.id, "TRANSFER", "Transfer failed", `Your transfer of ${amountText} from account ${fromAcct.accountNumber} to ${transfer.toAccountTitle} (${transfer.toAccountNumber}) failed: ${reason}.`);
     return NextResponse.json({ error: `Transfer failed: ${reason}`, transfer: updated }, { status: 400 });
   }
 
@@ -69,10 +71,15 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   });
   await prisma.transferStatusHistory.create({ data: { transferId: id, fromStatus: "SUBMITTED_TO_CBS", toStatus: "COMPLETED", note: `CBS posted (${result.reference})` } });
   await audit({ actorId: user.id, actorRole: user.role, action: "TRANSFER_COMPLETED", entityType: "TransferRequest", entityId: id, details: { cbsRef: result.reference, amountPaisa: transfer.amount } });
-  await notify(user.id, "TRANSFER", "Transfer successful", `PKR ${(transfer.amount/100).toFixed(2)} was transferred to ${transfer.toAccountNumber}. Reference: ${result.reference}.`);
-
-  if (toAcct?.userId) {
-    await notify(toAcct.userId, "TRANSFER_RECEIVED", "Funds received", `You received PKR ${(transfer.amount/100).toFixed(2)} from a same-bank transfer. Reference: ${result.reference}.`);
+  const recipientUserId = toAcct?.userId && toAcct.userId !== user.id ? toAcct.userId : null;
+  if (recipientUserId) {
+    await notify(user.id, "TRANSFER", "Transfer successful", `You sent ${amountText} from account ${fromAcct.accountNumber} to ${transfer.toAccountTitle} (${transfer.toAccountNumber}). Reference: ${result.reference}.`);
+    await notify(recipientUserId, "TRANSFER_RECEIVED", "Funds received", `${user.fullName} sent ${amountText} to your account ${transfer.toAccountNumber} from account ${fromAcct.accountNumber}. Reference: ${result.reference}.`);
+  } else {
+    await notify(user.id, "TRANSFER", "Transfer successful", `You transferred ${amountText} from account ${fromAcct.accountNumber} to your account ${transfer.toAccountNumber}. Reference: ${result.reference}.`);
   }
-  return NextResponse.json({ transfer: updated, cbsReference: result.reference, message: "Transfer completed successfully." });
+  const message = recipientUserId
+    ? `Transfer completed successfully. ${amountText} sent to ${transfer.toAccountTitle} (${transfer.toAccountNumber}).`
+    : `Transfer completed successfully. ${amountText} transferred to your account ${transfer.toAccountNumber}.`;
+  return NextResponse.json({ transfer: updated, cbsReference: result.reference, fromAccountNumber: fromAcct.accountNumber, message });
 }
