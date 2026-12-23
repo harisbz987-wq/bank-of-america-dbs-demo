@@ -17,6 +17,8 @@ const navByRole: Record<string, { href: string; label: string; icon: string }[]>
   OPERATIONS: [
     { href: "/dashboard", label: "Overview", icon: "M3 10.5 12 3l9 7.5V21H3V10.5Z" },
     { href: "/ops", label: "Applications", icon: "M9 12h6m-6 4h6M7 3h7l5 5v13H7z" },
+    { href: "/admin/transactions", label: "Transactions", icon: "M4 7h16M4 12h16M4 17h10M18 15l3 3-3 3" },
+    { href: "/admin/disputes", label: "Disputes", icon: "M12 9v4m0 4h.01M10.3 3.9 2.4 17.5A2 2 0 0 0 4.1 20.5h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" },
     { href: "/notifications", label: "Notifications", icon: "M15 17h5l-1.4-1.4A2 2 0 0 1 18 14.2V11a6 6 0 1 0-12 0v3.2a2 2 0 0 1-.6 1.4L4 17h5m6 0a3 3 0 1 1-6 0" },
   ],
   ADMIN: [
@@ -24,6 +26,7 @@ const navByRole: Record<string, { href: string; label: string; icon: string }[]>
     { href: "/ops", label: "Applications", icon: "M9 12h6m-6 4h6M7 3h7l5 5v13H7z" },
     { href: "/admin/accounts", label: "Accounts", icon: "M3 7h18v10H3V7Zm3 3h4m4 4h2" },
     { href: "/admin/transactions", label: "Transactions", icon: "M4 7h16M4 12h16M4 17h10M18 15l3 3-3 3" },
+    { href: "/admin/disputes", label: "Disputes", icon: "M12 9v4m0 4h.01M10.3 3.9 2.4 17.5A2 2 0 0 0 4.1 20.5h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" },
     { href: "/admin/users", label: "Users", icon: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 7a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm13 14v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" },
     { href: "/admin/audit", label: "Audit logs", icon: "M12 3v18M3 12h18" },
     { href: "/notifications", label: "Notifications", icon: "M15 17h5l-1.4-1.4A2 2 0 0 1 18 14.2V11a6 6 0 1 0-12 0v3.2a2 2 0 0 1-.6 1.4L4 17h5m6 0a3 3 0 1 1-6 0" },

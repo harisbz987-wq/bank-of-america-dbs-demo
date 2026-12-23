@@ -5,6 +5,8 @@ import { audit } from "@/lib/audit";
 import { notify } from "@/lib/notify";
 import { verifyOtp } from "@/lib/otp";
 import { cbsPostTransfer } from "@/lib/cbs";
+import { formatPkrAmount, getTransferLimitSummary } from "@/lib/transfer-limits";
+import { sendTransferEmails } from "@/lib/transfer-mail";
 import { z } from "zod";
 import crypto from "crypto";
 
@@ -24,6 +26,18 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (!transfer || transfer.userId !== user.id) return NextResponse.json({ error: "Transfer not found." }, { status: 404 });
   if (transfer.status === "COMPLETED") return NextResponse.json({ transfer, message: "Transfer already completed." });
   if (transfer.status !== "OTP_PENDING") return NextResponse.json({ error: `Transfer cannot be confirmed in status ${transfer.status}.` }, { status: 400 });
+
+  // Re-check the daily limit before authorizing (another transfer may have completed while this OTP was pending).
+  const limits = await getTransferLimitSummary(user.id);
+  if (limits.usedPaisa + transfer.amount > limits.dailyLimitPaisa) {
+    const updated = await prisma.transferRequest.update({ where: { id }, data: { status: "FAILED", failureReason: "Daily transfer limit exceeded" } });
+    await prisma.transferStatusHistory.create({ data: { transferId: id, fromStatus: "OTP_PENDING", toStatus: "FAILED", note: "Daily transfer limit exceeded before authorization" } });
+    await audit({ actorId: user.id, actorRole: user.role, action: "TRANSFER_FAILED", entityType: "TransferRequest", entityId: id, details: { reason: "DAILY_LIMIT_EXCEEDED", amountPaisa: transfer.amount } });
+    return NextResponse.json(
+      { error: `Daily transfer limit exceeded. Your daily limit is ${formatPkrAmount(limits.dailyLimitPaisa)} and only ${formatPkrAmount(limits.remainingPaisa)} is available today.`, code: "DAILY_LIMIT_EXCEEDED", transfer: updated, limits },
+      { status: 400 },
+    );
+  }
 
   const meta = transferMetaHash({ fromAccountId: transfer.fromAccountId, toAccountNumber: transfer.toAccountNumber, amountPaisa: transfer.amount, idempotencyKey: transfer.idempotencyKey });
   const otpResult = await verifyOtp(user.id, "TRANSFER", body.otp, JSON.stringify({ transferId: transfer.id, meta }));
@@ -72,14 +86,33 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   await prisma.transferStatusHistory.create({ data: { transferId: id, fromStatus: "SUBMITTED_TO_CBS", toStatus: "COMPLETED", note: `CBS posted (${result.reference})` } });
   await audit({ actorId: user.id, actorRole: user.role, action: "TRANSFER_COMPLETED", entityType: "TransferRequest", entityId: id, details: { cbsRef: result.reference, amountPaisa: transfer.amount } });
   const recipientUserId = toAcct?.userId && toAcct.userId !== user.id ? toAcct.userId : null;
+  const recipientUser = recipientUserId
+    ? await prisma.user.findUnique({ where: { id: recipientUserId }, select: { email: true } })
+    : null;
   if (recipientUserId) {
     await notify(user.id, "TRANSFER", "Transfer successful", `You sent ${amountText} from account ${fromAcct.accountNumber} to ${transfer.toAccountTitle} (${transfer.toAccountNumber}). Reference: ${result.reference}.`);
     await notify(recipientUserId, "TRANSFER_RECEIVED", "Funds received", `${user.fullName} sent ${amountText} to your account ${transfer.toAccountNumber} from account ${fromAcct.accountNumber}. Reference: ${result.reference}.`);
   } else {
     await notify(user.id, "TRANSFER", "Transfer successful", `You transferred ${amountText} from account ${fromAcct.accountNumber} to your account ${transfer.toAccountNumber}. Reference: ${result.reference}.`);
   }
+
+  // Transactional email notifications (no-op in demo mode or when email is not configured).
+  await sendTransferEmails({
+    kind: "COMPLETED",
+    reference: result.reference,
+    amountPaisa: transfer.amount,
+    fromAccountNumber: fromAcct.accountNumber,
+    toAccountNumber: transfer.toAccountNumber,
+    toAccountTitle: transfer.toAccountTitle,
+    senderName: user.fullName,
+    senderEmail: user.email,
+    recipientEmail: recipientUser?.email ?? null,
+    note: transfer.note,
+  });
+
   const message = recipientUserId
     ? `Transfer completed successfully. ${amountText} sent to ${transfer.toAccountTitle} (${transfer.toAccountNumber}).`
     : `Transfer completed successfully. ${amountText} transferred to your account ${transfer.toAccountNumber}.`;
-  return NextResponse.json({ transfer: updated, cbsReference: result.reference, fromAccountNumber: fromAcct.accountNumber, message });
+  const limitsAfter = await getTransferLimitSummary(user.id);
+  return NextResponse.json({ transfer: updated, cbsReference: result.reference, fromAccountNumber: fromAcct.accountNumber, limits: limitsAfter, message });
 }

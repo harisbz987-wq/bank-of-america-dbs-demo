@@ -1,6 +1,8 @@
 import DashboardShell from "@/components/DashboardShell";
 import StatusBadge from "@/components/StatusBadge";
 import PrintButton from "@/components/PrintButton";
+import DisputeForm from "@/components/DisputeForm";
+import ReverseTransferForm from "@/components/ReverseTransferForm";
 import { requireUserPage } from "@/lib/guards";
 import { prisma } from "@/lib/prisma";
 import { formatDate, formatPKR } from "@/lib/format";
@@ -21,8 +23,18 @@ export default async function ReceiptPage({ params }: { params: Promise<{ refere
   });
   if (!txn) notFound();
 
+  const isStaff = user.role === "ADMIN" || user.role === "OPERATIONS";
   const involved = txn.fromAccount?.userId === user.id || txn.toAccount?.userId === user.id;
-  if (user.role !== "ADMIN" && !involved) notFound();
+  if (!isStaff && !involved) notFound();
+
+  const myDispute = user.role === "CUSTOMER" && involved
+    ? await prisma.transactionDispute.findFirst({
+        where: { transactionRef: txn.reference, userId: user.id },
+        orderBy: { createdAt: "desc" },
+      })
+    : null;
+  const canDispute = user.role === "CUSTOMER" && involved && txn.type === "TRANSFER_DEBIT";
+  const canReverse = isStaff && txn.type === "TRANSFER_DEBIT" && txn.status === "POSTED";
 
   let direction: TxDirection | null = null;
   let ownTransfer = false;
@@ -90,6 +102,35 @@ export default async function ReceiptPage({ params }: { params: Promise<{ refere
           </p>
         </div>
       </div>
+
+      {canDispute && (
+        <div className="card overflow-hidden max-w-3xl mt-6 no-print">
+          <div className="px-5 sm:px-8 py-4 sm:py-5 border-b border-slate-200/80 bg-white/60">
+            <h2 className="section-title">Report a problem with this transfer</h2>
+            <p className="text-sm text-slate-500 mt-1">Submit a dispute and bank operations will review it. If accepted, the transfer is reversed and funds are returned to the sender.</p>
+          </div>
+          <div className="px-5 sm:px-8 py-4 sm:py-6">
+            <DisputeForm
+              reference={txn.reference}
+              existingStatus={myDispute?.status ?? null}
+              existingReason={myDispute?.reason ?? null}
+              reversed={txn.status === "REVERSED"}
+            />
+          </div>
+        </div>
+      )}
+
+      {canReverse && (
+        <div className="card overflow-hidden max-w-3xl mt-6 no-print">
+          <div className="px-5 sm:px-8 py-4 sm:py-5 border-b border-slate-200/80 bg-white/60">
+            <h2 className="section-title">Staff action — reverse this transfer</h2>
+            <p className="text-sm text-slate-500 mt-1">Bank operations / admin only. The recipient&apos;s available balance is checked before the reversal is posted.</p>
+          </div>
+          <div className="px-5 sm:px-8 py-4 sm:py-6">
+            <ReverseTransferForm reference={txn.reference} />
+          </div>
+        </div>
+      )}
     </DashboardShell>
   );
 }

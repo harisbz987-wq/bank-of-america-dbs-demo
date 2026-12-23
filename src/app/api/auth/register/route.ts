@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { audit } from "@/lib/audit";
 import { avatarUrlFor, deleteAvatarFile, storeAvatar, validateAvatar } from "@/lib/avatar";
 import { issueEmailOtp } from "@/lib/email-verification";
+import { isDemoMode } from "@/lib/demo-mode";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 
@@ -72,6 +73,7 @@ export async function POST(req: Request) {
       console.error("Failed to issue verification code on registration:", err);
     }
 
+    const demo = isDemoMode();
     return NextResponse.json({
       user: {
         id: user.id,
@@ -82,9 +84,13 @@ export async function POST(req: Request) {
       },
       requiresEmailVerification: true,
       emailSent: Boolean(otp && otp.ok && otp.sent),
-      demoOtp: otp && otp.ok ? otp.demoOtp : undefined,
+      demoOtp: demo && otp && otp.ok ? otp.demoOtp : undefined,
       verificationMessage: otp && otp.ok
-        ? (otp.sent ? `We sent a 6-digit verification code to ${user.email}.` : "Demo mode: use the verification code shown on the next screen.")
+        ? (otp.sent
+            ? `We sent a 6-digit verification code to ${user.email}.`
+            : demo
+              ? "Demo mode: use the verification code shown on the next screen."
+              : `If ${user.email} can receive mail, a 6-digit verification code is on its way.`)
         : "Your account was created, but the verification email could not be sent yet. Use Resend code on the next screen.",
     });
   } catch (e: any) {

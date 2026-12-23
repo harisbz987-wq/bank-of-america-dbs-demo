@@ -34,6 +34,8 @@ model User {
   notifications  Notification[]
   auditLogs      AuditLog[]           @relation("Actor")
   otps           OtpCode[]
+  disputes       TransactionDispute[] @relation("DisputeCustomer")
+  resolvedDisputes TransactionDispute[] @relation("DisputeResolver")
 }
 
 model Session {
@@ -208,6 +210,25 @@ model CbsTransaction {
   createdAt       DateTime @default(now())
   fromAccount     CbsAccount? @relation("FromAccount", fields: [fromAccountId], references: [id])
   toAccount       CbsAccount? @relation("ToAccount", fields: [toAccountId], references: [id])
+  disputes        TransactionDispute[]
+}
+
+model TransactionDispute {
+  id             String   @id @default(cuid())
+  transactionRef String
+  userId         String
+  reason         String
+  status         String   @default("OPEN") // OPEN, RESOLVED, REJECTED
+  resolutionNote String?
+  resolvedById   String?
+  createdAt      DateTime @default(now())
+  resolvedAt     DateTime?
+  transaction    CbsTransaction @relation(fields: [transactionRef], references: [reference], onDelete: Cascade)
+  user           User     @relation("DisputeCustomer", fields: [userId], references: [id], onDelete: Cascade)
+  resolvedBy     User?    @relation("DisputeResolver", fields: [resolvedById], references: [id])
+
+  @@index([transactionRef])
+  @@index([status])
 }
 
 model Notification {

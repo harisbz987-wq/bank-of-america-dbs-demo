@@ -3,12 +3,13 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
-const DEMOS = [
-  { label: "Ali (Customer)", email: "ali@dbs.pk", password: "Ali@12345", initials: "AL", grad: "from-[#012169] to-[#0047AB]" },
-  { label: "Sara (Customer)", email: "sara@dbs.pk", password: "Sara@12345", initials: "SR", grad: "from-[#E31837] to-[#B8102A]" },
-  { label: "Operations", email: "ops@dbs.pk", password: "Ops@12345", initials: "OP", grad: "from-slate-700 to-slate-900" },
-  { label: "Admin", email: "admin@dbs.pk", password: "Admin@123", initials: "AD", grad: "from-[#0047AB] to-[#012169]" },
-];
+type DemoAccount = {
+  label: string;
+  email: string;
+  password: string;
+  initials: string;
+  grad: string;
+};
 
 function formatCountdown(totalSeconds: number) {
   const safe = Math.max(0, totalSeconds);
@@ -17,7 +18,7 @@ function formatCountdown(totalSeconds: number) {
   return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }
 
-export default function LoginCard({ compact = false }: { compact?: boolean }) {
+export default function LoginCard({ compact = false, demoAccounts = [] }: { compact?: boolean; demoAccounts?: DemoAccount[] }) {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -53,7 +54,7 @@ export default function LoginCard({ compact = false }: { compact?: boolean }) {
     return () => clearInterval(timer);
   }, [lockedUntil, lockEmail]);
 
-  function autofill(d: typeof DEMOS[number]) {
+  function autofill(d: DemoAccount) {
     setEmail(d.email); setPassword(d.password); setError("");
     setLockedUntil(null); setLockEmail(""); setRemaining(0); setShowPass(false);
     setBlockedMessage("");
@@ -93,7 +94,7 @@ export default function LoginCard({ compact = false }: { compact?: boolean }) {
     router.push('/dashboard'); router.refresh();
   }
 
-  const demos = DEMOS;
+  const demos = demoAccounts;
 
   return (
     <div className="bg-white rounded-3xl shadow-[0_24px_60px_-12px_rgba(1,33,105,0.14),0_0_0_1px_rgba(226,232,240,0.85)] border border-slate-200/70 overflow-hidden relative z-10" id="login-card">
@@ -195,27 +196,29 @@ export default function LoginCard({ compact = false }: { compact?: boolean }) {
         </div>
       </div>
 
-      <div className="bg-slate-50/90 border-t border-slate-200/80 px-5 sm:px-9 py-5">
-        <div className="flex items-center justify-between mb-3">
-          <span className="text-[11px] font-bold tracking-widest text-slate-500 uppercase">Demo Accounts</span>
-          <span className="text-[11px] font-semibold text-[#0047AB]">Click to autofill</span>
-        </div>
-        <div className={compact ? "space-y-2" : "space-y-2.5"}>
-          {demos.map((d) => (
-            <button key={d.email} type="button" onClick={() => autofill(d)}
-              className="w-full flex items-center justify-between p-2.5 rounded-xl bg-white border border-slate-200/90 hover:border-[#012169]/50 hover:bg-blue-50/40 shadow-sm transition-all duration-200 group text-left">
-              <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                <div className={`w-8 h-8 rounded-lg bg-gradient-to-br ${d.grad} text-white text-xs font-bold flex items-center justify-center shrink-0`}>{d.initials}</div>
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-slate-800 group-hover:text-[#012169] truncate">{d.label}</div>
-                  <div className="text-[11px] text-slate-500 font-mono mt-0.5 break-all leading-4">{d.email} / {d.password}</div>
+      {demos.length > 0 && (
+        <div className="bg-slate-50/90 border-t border-slate-200/80 px-5 sm:px-9 py-5">
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-[11px] font-bold tracking-widest text-slate-500 uppercase">Demo Accounts</span>
+            <span className="text-[11px] font-semibold text-[#0047AB]">Click to autofill</span>
+          </div>
+          <div className={compact ? "space-y-2" : "space-y-2.5"}>
+            {demos.map((d) => (
+              <button key={d.email} type="button" onClick={() => autofill(d)}
+                className="w-full flex items-center justify-between p-2.5 rounded-xl bg-white border border-slate-200/90 hover:border-[#012169]/50 hover:bg-blue-50/40 shadow-sm transition-all duration-200 group text-left">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <div className={`w-8 h-8 rounded-lg bg-gradient-to-br ${d.grad} text-white text-xs font-bold flex items-center justify-center shrink-0`}>{d.initials}</div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-slate-800 group-hover:text-[#012169] truncate">{d.label}</div>
+                    <div className="text-[11px] text-slate-500 font-mono mt-0.5 break-all leading-4">{d.email} / {d.password}</div>
+                  </div>
                 </div>
-              </div>
-              <svg className="w-4 h-4 text-slate-400 group-hover:text-[#E31837] group-hover:translate-x-0.5 transition-all shrink-0 ml-2" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7"/></svg>
-            </button>
-          ))}
+                <svg className="w-4 h-4 text-slate-400 group-hover:text-[#E31837] group-hover:translate-x-0.5 transition-all shrink-0 ml-2" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7"/></svg>
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

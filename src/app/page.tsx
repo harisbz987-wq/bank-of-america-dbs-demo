@@ -1,11 +1,16 @@
 import LoginCard from "@/components/LoginCard";
 import Link from "next/link";
 import { getCurrentUser } from "@/lib/auth";
+import { demoAccounts } from "@/lib/demo-mode";
 import { redirect } from "next/navigation";
+
+// Demo accounts are decided per request from the runtime DEMO_MODE flag, never baked in at build time.
+export const dynamic = "force-dynamic";
 
 export default async function Home() {
   const user = await getCurrentUser();
   if (user) redirect("/dashboard");
+  const demos = demoAccounts();
   return (
     <div className="font-sans text-slate-900 antialiased min-h-screen flex flex-col selection:bg-blue-100 selection:text-[#012169] relative">
       <div className="bg-mesh" />
@@ -73,7 +78,7 @@ export default async function Home() {
             </div>
           </div>
           <div className="lg:col-span-5 w-full max-w-md mx-auto lg:max-w-none">
-            <LoginCard compact />
+            <LoginCard compact demoAccounts={demos} />
           </div>
         </div>
       </main>

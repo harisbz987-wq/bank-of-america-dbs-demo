@@ -8,45 +8,32 @@ import {
   ADMIN_TX_TYPE_FILTERS,
   txKindLabel,
 } from "@/lib/transactions";
-import type { Prisma } from "@prisma/client";
+import {
+  ADMIN_TX_EXPORT_LIMIT,
+  ADMIN_TX_PAGE_LIMIT,
+  adminTxQueryString,
+  buildAdminTxWhere,
+  parseAdminTxFilters,
+} from "@/lib/admin-transactions";
 import Link from "next/link";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-function first(sp: Record<string, string | string[] | undefined>, key: string): string {
-  const v = sp[key];
-  return typeof v === "string" ? v : "";
-}
-
 export default async function AdminTransactionsPage({ searchParams }: { searchParams: SearchParams }) {
-  const user = await requireRolePage(["ADMIN"]);
+  const user = await requireRolePage(["ADMIN", "OPERATIONS"]);
   const sp = await searchParams;
-
-  const q = first(sp, "q").trim();
-  const typeRaw = first(sp, "type") || "ALL";
-  const type = ADMIN_TX_TYPE_FILTERS.some((f) => f.value === typeRaw) ? typeRaw : "ALL";
-  const statusRaw = first(sp, "status") || "ALL";
-  const status = ADMIN_TX_STATUS_FILTERS.some((f) => f.value === statusRaw) ? statusRaw : "ALL";
-
-  const where: Prisma.CbsTransactionWhereInput = {};
-  if (type !== "ALL") where.type = type;
-  if (status !== "ALL") where.status = status;
-  if (q) {
-    where.OR = [
-      { reference: { contains: q } },
-      { description: { contains: q } },
-      { fromAccount: { is: { accountNumber: { contains: q } } } },
-      { toAccount: { is: { accountNumber: { contains: q } } } },
-    ];
-  }
+  const filters = parseAdminTxFilters(sp);
+  const where = buildAdminTxWhere(filters);
+  const queryString = adminTxQueryString(filters);
 
   const items = await prisma.cbsTransaction.findMany({
     where,
     orderBy: { createdAt: "desc" },
-    take: 200,
+    take: ADMIN_TX_PAGE_LIMIT,
     include: {
       fromAccount: { select: { accountNumber: true, userId: true } },
       toAccount: { select: { accountNumber: true, userId: true } },
+      disputes: { select: { id: true, status: true }, orderBy: { createdAt: "desc" } },
     },
   });
 
@@ -63,36 +50,60 @@ export default async function AdminTransactionsPage({ searchParams }: { searchPa
   const ownerMap = new Map(owners.map((u) => [u.id, u.fullName]));
 
   return (
-    <DashboardShell user={user} title="Transaction monitoring" subtitle="Monitor all posted account transactions across the bank (mock CBS ledger). Open a row to view its receipt.">
+    <DashboardShell user={user} title="Transaction monitoring" subtitle="Monitor posted account transactions, filter by date or amount, export the filtered ledger to CSV, and open a row to reverse a transfer or review its receipt.">
       <div className="card p-4 sm:p-6 mb-6">
         <form method="GET" action="/admin/transactions" className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
-          <div>
+          <div className="lg:col-span-2">
             <label className="label" htmlFor="admin-tx-q">Search</label>
-            <input id="admin-tx-q" name="q" type="search" defaultValue={q} placeholder="Reference, description, account" className="input" />
+            <input id="admin-tx-q" name="q" type="search" defaultValue={filters.q} placeholder="Reference, description, account" className="input" />
           </div>
           <div>
             <label className="label" htmlFor="admin-tx-type">Type</label>
-            <select id="admin-tx-type" name="type" defaultValue={type} className="input">
+            <select id="admin-tx-type" name="type" defaultValue={filters.type} className="input">
               {ADMIN_TX_TYPE_FILTERS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
             </select>
           </div>
           <div>
             <label className="label" htmlFor="admin-tx-status">Status</label>
-            <select id="admin-tx-status" name="status" defaultValue={status} className="input">
+            <select id="admin-tx-status" name="status" defaultValue={filters.status} className="input">
               {ADMIN_TX_STATUS_FILTERS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
             </select>
           </div>
-          <div className="flex flex-col sm:flex-row gap-3">
-            <button type="submit" className="btn btn-primary w-full sm:flex-1">Apply</button>
+          <div>
+            <label className="label" htmlFor="admin-tx-from">From date</label>
+            <input id="admin-tx-from" name="from" type="date" defaultValue={filters.from} className="input" />
+          </div>
+          <div>
+            <label className="label" htmlFor="admin-tx-to">To date</label>
+            <input id="admin-tx-to" name="to" type="date" defaultValue={filters.to} className="input" />
+          </div>
+          <div>
+            <label className="label" htmlFor="admin-tx-min">Min amount (PKR)</label>
+            <input id="admin-tx-min" name="min" type="number" min="0" step="0.01" inputMode="decimal" defaultValue={filters.min} placeholder="0.00" className="input" />
+          </div>
+          <div>
+            <label className="label" htmlFor="admin-tx-max">Max amount (PKR)</label>
+            <input id="admin-tx-max" name="max" type="number" min="0" step="0.01" inputMode="decimal" defaultValue={filters.max} placeholder="Any" className="input" />
+          </div>
+          <div className="flex flex-col sm:flex-row gap-3 lg:col-span-2">
+            <button type="submit" className="btn btn-primary w-full sm:flex-1">Apply filters</button>
             <Link href="/admin/transactions" className="btn btn-secondary w-full sm:w-auto text-center">Reset</Link>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-3 lg:col-span-2 lg:justify-end">
+            <a href={`/api/admin/transactions?${queryString ? `${queryString}&` : ""}format=csv`} className="btn btn-secondary w-full sm:w-auto text-center">
+              Export CSV (max {ADMIN_TX_EXPORT_LIMIT})
+            </a>
           </div>
         </form>
       </div>
 
       <div className="card overflow-hidden">
-        <div className="px-4 sm:px-6 py-4 sm:py-5 border-b border-slate-200/80 bg-white/60">
-          <h2 className="section-title">All transactions</h2>
-          <p className="text-sm text-slate-500 mt-1">{items.length} transaction{items.length === 1 ? "" : "s"} shown (latest 200 max).</p>
+        <div className="px-4 sm:px-6 py-4 sm:py-5 border-b border-slate-200/80 bg-white/60 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="section-title">All transactions</h2>
+            <p className="text-sm text-slate-500 mt-1">{items.length} transaction{items.length === 1 ? "" : "s"} shown (latest {ADMIN_TX_PAGE_LIMIT} max; use Export CSV for up to {ADMIN_TX_EXPORT_LIMIT}).</p>
+          </div>
+          <Link href="/admin/disputes" className="text-sm font-bold text-[#0047AB] hover:text-[#E31837]">Open disputes</Link>
         </div>
         <div className="p-2 md:p-3">
           <div className="overflow-x-auto">
@@ -108,12 +119,14 @@ export default async function AdminTransactionsPage({ searchParams }: { searchPa
                   <th scope="col">Amount</th>
                   <th scope="col">Status</th>
                   <th scope="col">Description</th>
+                  <th scope="col">Dispute</th>
                   <th scope="col">Receipt</th>
                 </tr>
               </thead>
               <tbody>
                 {items.map((t) => {
                   const sameOwner = Boolean(t.fromAccount?.userId && t.fromAccount.userId === t.toAccount?.userId);
+                  const openDispute = t.disputes.find((d) => d.status === "OPEN");
                   return (
                     <tr key={t.id}>
                       <td className="text-slate-500 whitespace-nowrap text-[13px]">{formatDate(t.createdAt)}</td>
@@ -138,11 +151,20 @@ export default async function AdminTransactionsPage({ searchParams }: { searchPa
                       <td className="font-semibold text-slate-900 whitespace-nowrap">{formatPKR(t.amount)}</td>
                       <td><StatusBadge status={t.status} /></td>
                       <td className="text-sm text-slate-600 break-words max-w-[240px]">{t.description || "-"}</td>
+                      <td>
+                        {openDispute ? (
+                          <Link href="/admin/disputes" className="badge badge-amber no-underline">Open dispute</Link>
+                        ) : t.disputes.length > 0 ? (
+                          <span className="text-xs text-slate-500">{t.disputes[0].status}</span>
+                        ) : (
+                          <span className="text-xs text-slate-400">-</span>
+                        )}
+                      </td>
                       <td><Link href={`/transactions/${encodeURIComponent(t.reference)}`} className="text-sm font-bold">View</Link></td>
                     </tr>
                   );
                 })}
-                {items.length === 0 && <tr><td colSpan={9} className="text-center text-slate-500 py-8">No transactions match your filters.</td></tr>}
+                {items.length === 0 && <tr><td colSpan={10} className="text-center text-slate-500 py-8">No transactions match your filters.</td></tr>}
               </tbody>
             </table>
           </div>

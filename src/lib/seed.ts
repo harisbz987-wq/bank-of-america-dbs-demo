@@ -1,25 +1,132 @@
 import { prisma } from "./prisma";
 import bcrypt from "bcryptjs";
+import crypto from "crypto";
+import { DEMO_CUSTOMER_PASSWORDS, DEMO_DEFAULT_PRIVILEGED_PASSWORDS, isDemoMode } from "./demo-mode";
+
+type PrivilegedSeed = {
+  fullName: string;
+  email: string;
+  phone: string;
+  role: "ADMIN" | "OPERATIONS";
+  demoPassword: string;
+  envName: "ADMIN_PASSWORD" | "OPS_PASSWORD";
+};
+
+// In demo mode (local / explicit DEMO_MODE=true) privileged accounts use the published
+// demo passwords. On a public production deployment the well-known defaults are rotated:
+// to the password from ADMIN_PASSWORD / OPS_PASSWORD when provided, otherwise to a random
+// unguessable password, so nobody can sign in as Admin/Ops with the documented demo values.
+async function ensurePrivilegedUser(input: PrivilegedSeed) {
+  const envPassword = (process.env[input.envName] || "").trim();
+  const demo = isDemoMode();
+  const existing = await prisma.user.findUnique({ where: { email: input.email } });
+
+  if (existing) {
+    const data: Record<string, unknown> = {};
+    if (!existing.emailVerifiedAt) data.emailVerifiedAt = new Date();
+
+    if (!demo) {
+      const usesDefault = await bcrypt.compare(input.demoPassword, existing.passwordHash);
+      let rotate = usesDefault;
+      if (!rotate && envPassword) {
+        const alreadyMarker = await prisma.auditLog.findFirst({
+          where: { action: "SEED_PRIVILEGED_PASSWORD_ROTATED", entityType: "User", entityId: existing.id },
+        });
+        if (!alreadyMarker && !(await bcrypt.compare(envPassword, existing.passwordHash))) rotate = true;
+      }
+      if (rotate) {
+        const nextPassword = envPassword || crypto.randomBytes(24).toString("base64url");
+        data.passwordHash = await bcrypt.hash(nextPassword, 10);
+        data.failedLogins = 0;
+        data.lockedUntil = null;
+        await prisma.auditLog.create({
+          data: {
+            actorId: existing.id,
+            actorRole: existing.role,
+            action: "SEED_PRIVILEGED_PASSWORD_ROTATED",
+            entityType: "User",
+            entityId: existing.id,
+            details: JSON.stringify({ email: existing.email, source: envPassword ? "ENV" : "RANDOM" }),
+          },
+        });
+      }
+    }
+
+    if (Object.keys(data).length === 0) return existing;
+    return prisma.user.update({ where: { id: existing.id }, data });
+  }
+
+  const password = demo ? input.demoPassword : envPassword || crypto.randomBytes(24).toString("base64url");
+  const passwordHash = await bcrypt.hash(password, 10);
+  const created = await prisma.user.create({
+    data: {
+      fullName: input.fullName,
+      email: input.email,
+      phone: input.phone,
+      passwordHash,
+      role: input.role,
+      emailVerifiedAt: new Date(),
+    },
+  });
+  if (!demo) {
+    await prisma.auditLog.create({
+      data: {
+        actorId: created.id,
+        actorRole: created.role,
+        action: "SEED_PRIVILEGED_PASSWORD_ROTATED",
+        entityType: "User",
+        entityId: created.id,
+        details: JSON.stringify({ email: created.email, source: envPassword ? "ENV" : "RANDOM" }),
+      },
+    });
+  }
+  return created;
+}
+
+async function ensureCustomer(input: { fullName: string; email: string; phone: string; cnic: string; dob: Date; address: string; password: string }) {
+  const exists = await prisma.user.findUnique({ where: { email: input.email } });
+  if (exists) {
+    // Demo accounts are pre-verified so existing credentials keep working.
+    if (!exists.emailVerifiedAt) {
+      return prisma.user.update({ where: { id: exists.id }, data: { emailVerifiedAt: new Date() } });
+    }
+    return exists;
+  }
+  const passwordHash = await bcrypt.hash(input.password, 10);
+  return prisma.user.create({
+    data: {
+      fullName: input.fullName,
+      email: input.email,
+      phone: input.phone,
+      cnic: input.cnic,
+      dob: input.dob,
+      address: input.address,
+      passwordHash,
+      role: "CUSTOMER",
+      emailVerifiedAt: new Date(),
+    },
+  });
+}
 
 export async function seedDemoData() {
-  const ensureUser = async (data: { fullName: string; email: string; phone?: string; cnic?: string; dob?: Date; address?: string; password: string; role: string }) => {
-    const exists = await prisma.user.findUnique({ where: { email: data.email } });
-    if (exists) {
-      // Demo accounts are pre-verified so existing credentials keep working.
-      if (!exists.emailVerifiedAt) {
-        return prisma.user.update({ where: { id: exists.id }, data: { emailVerifiedAt: new Date() } });
-      }
-      return exists;
-    }
-    const passwordHash = await bcrypt.hash(data.password, 10);
-    const { password, ...rest } = data;
-    return prisma.user.create({ data: { ...rest, passwordHash, emailVerifiedAt: new Date() } as any });
-  };
-
-  const admin = await ensureUser({ fullName: "System Admin", email: "admin@dbs.pk", phone: "03000000001", password: "Admin@123", role: "ADMIN" });
-  const ops = await ensureUser({ fullName: "Operations Officer", email: "ops@dbs.pk", phone: "03000000002", password: "Ops@12345", role: "OPERATIONS" });
-  const ali = await ensureUser({ fullName: "Ali Khan", email: "ali@dbs.pk", phone: "03001234567", cnic: "3520112345671", dob: new Date("2000-01-15"), address: "House 12, Gulberg, Lahore", password: "Ali@12345", role: "CUSTOMER" });
-  const sara = await ensureUser({ fullName: "Sara Ahmed", email: "sara@dbs.pk", phone: "03007654321", cnic: "3520298765432", dob: new Date("1999-05-20"), address: "Flat 4, DHA, Karachi", password: "Sara@12345", role: "CUSTOMER" });
+  const admin = await ensurePrivilegedUser({
+    fullName: "System Admin",
+    email: "admin@dbs.pk",
+    phone: "03000000001",
+    role: "ADMIN",
+    demoPassword: DEMO_DEFAULT_PRIVILEGED_PASSWORDS.admin,
+    envName: "ADMIN_PASSWORD",
+  });
+  const ops = await ensurePrivilegedUser({
+    fullName: "Operations Officer",
+    email: "ops@dbs.pk",
+    phone: "03000000002",
+    role: "OPERATIONS",
+    demoPassword: DEMO_DEFAULT_PRIVILEGED_PASSWORDS.ops,
+    envName: "OPS_PASSWORD",
+  });
+  const ali = await ensureCustomer({ fullName: "Ali Khan", email: "ali@dbs.pk", phone: "03001234567", cnic: "3520112345671", dob: new Date("2000-01-15"), address: "House 12, Gulberg, Lahore", password: DEMO_CUSTOMER_PASSWORDS.ali });
+  const sara = await ensureCustomer({ fullName: "Sara Ahmed", email: "sara@dbs.pk", phone: "03007654321", cnic: "3520298765432", dob: new Date("1999-05-20"), address: "Flat 4, DHA, Karachi", password: DEMO_CUSTOMER_PASSWORDS.sara });
 
   const acct1 = await prisma.cbsAccount.findUnique({ where: { accountNumber: "PKDBS1000000001" } });
   const aliAcct = acct1 || await prisma.cbsAccount.create({ data: { accountNumber: "PKDBS1000000001", customerId: "CBS-CUST-1001", userId: ali.id, accountType: "SAVINGS", currency: "PKR", balance: 15000000, availableBalance: 15000000, status: "ACTIVE" } });

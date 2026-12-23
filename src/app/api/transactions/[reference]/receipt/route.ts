@@ -19,7 +19,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ referen
   if (!txn) return NextResponse.json({ error: "Transaction not found." }, { status: 404 });
 
   const involved = txn.fromAccount?.userId === user.id || txn.toAccount?.userId === user.id;
-  if (user.role !== "ADMIN" && !involved) {
+  const isStaff = user.role === "ADMIN" || user.role === "OPERATIONS";
+  if (!isStaff && !involved) {
     return NextResponse.json({ error: "Transaction not found." }, { status: 404 });
   }
 

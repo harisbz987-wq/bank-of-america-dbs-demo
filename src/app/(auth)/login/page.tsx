@@ -1,7 +1,12 @@
 import LoginCard from "@/components/LoginCard";
 import Link from "next/link";
+import { demoAccounts } from "@/lib/demo-mode";
+
+// Demo accounts are decided per request from the runtime DEMO_MODE flag, never baked in at build time.
+export const dynamic = "force-dynamic";
 
 export default function LoginPage() {
+  const demos = demoAccounts();
   return (
     <div className="min-h-screen flex flex-col text-slate-900 antialiased relative">
       <div className="bg-mesh" />
@@ -62,7 +67,7 @@ export default function LoginPage() {
             </div>
           </div>
           <div className="lg:col-span-5 w-full max-w-md mx-auto lg:max-w-none">
-            <LoginCard />
+            <LoginCard demoAccounts={demos} />
           </div>
         </div>
       </main>

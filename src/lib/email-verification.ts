@@ -1,6 +1,6 @@
 import { prisma } from "./prisma";
 import { createOtp } from "./otp";
-import { isDemoEmailMode, sendEmail } from "./email";
+import { isDemoEmailMode, isEmailConfigured, sendEmail } from "./email";
 
 const COOLDOWN_MS = 60 * 1000;
 const MAX_PER_HOUR = 5;
@@ -214,6 +214,15 @@ async function issueOtp(user: { id: string; email: string; fullName: string }, p
   if (isDemoEmailMode()) {
     console.log(`[EMAIL DEMO] ${purpose} code for ${user.email}: ${code}`);
     return { ok: true, sent: false, demoOtp: code, expiresAt, expiresInSeconds };
+  }
+
+  if (!isEmailConfigured()) {
+    // No email provider available in secure mode: do not silently pretend an email was sent.
+    await prisma.otpCode.updateMany({
+      where: { userId: user.id, purpose, consumedAt: null },
+      data: { consumedAt: new Date() },
+    });
+    return { ok: false, code: "SEND_FAILED", message: "Email delivery is not configured on this server. Please contact support." };
   }
 
   const mail = PURPOSES[purpose];

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { issuePasswordResetOtp } from "@/lib/email-verification";
+import { isDemoMode } from "@/lib/demo-mode";
 import { audit } from "@/lib/audit";
 import { z } from "zod";
 
@@ -54,14 +55,17 @@ export async function POST(req: Request) {
       details: { delivery: result.sent ? "EMAIL" : "DEMO" },
     });
 
+    const demo = isDemoMode();
     return NextResponse.json({
       ok: true,
       sent: result.sent,
-      demoOtp: result.demoOtp,
+      demoOtp: demo ? result.demoOtp : undefined,
       expiresInSeconds: result.expiresInSeconds,
       message: result.sent
         ? `We sent a 6-digit password reset code to ${user.email}.`
-        : "Demo mode: use the password reset code shown below.",
+        : demo
+          ? "Demo mode: use the password reset code shown below."
+          : genericMessage,
     });
   } catch (e: any) {
     if (e?.name === "ZodError") return NextResponse.json({ error: "Enter a valid email address." }, { status: 400 });

@@ -1,3 +1,5 @@
+import { isDemoMode } from "./demo-mode";
+
 const BREVO_ENDPOINT = "https://api.brevo.com/v3/smtp/email";
 
 export type EmailMessage = {
@@ -12,7 +14,11 @@ export type EmailResult =
   | { ok: false; error: string };
 
 export function isDemoEmailMode() {
-  return (process.env.EMAIL_DEMO_MODE || "").trim().toLowerCase() === "true";
+  const raw = (process.env.EMAIL_DEMO_MODE || "").trim().toLowerCase();
+  if (["true", "1", "yes", "on"].includes(raw)) return true;
+  if (["false", "0", "no", "off"].includes(raw)) return false;
+  // Default: only fall back to console/demo codes in demo mode when no email provider is configured.
+  return isDemoMode() && !isEmailConfigured();
 }
 
 export function isEmailConfigured() {

@@ -44,6 +44,7 @@ export const TX_TYPE_FILTERS = [
 export const ADMIN_TX_TYPE_FILTERS = [
   { value: "ALL", label: "All types" },
   { value: "TRANSFER_DEBIT", label: "Transfer" },
+  { value: "REVERSAL", label: "Reversal" },
   { value: "BILL_PAYMENT", label: "Bill payment" },
   { value: "ADJUSTMENT", label: "Adjustment" },
 ] as const;
@@ -57,11 +58,12 @@ export const ADMIN_TX_STATUS_FILTERS = [
 
 export function categoryOf(rawType: string): TxCategory {
   if (rawType === "BILL_PAYMENT") return "BILL_PAYMENT";
-  if (rawType.startsWith("TRANSFER")) return "TRANSFER";
+  if (rawType.startsWith("TRANSFER") || rawType === "REVERSAL") return "TRANSFER";
   return "ADJUSTMENT";
 }
 
 export function txKindLabel(rawType: string, ownTransfer = false): string {
+  if (rawType === "REVERSAL") return "Transfer reversal";
   if (ownTransfer) return "Own account transfer";
   const c = categoryOf(rawType);
   return c === "TRANSFER" ? "Transfer" : c === "BILL_PAYMENT" ? "Bill payment" : "Adjustment";

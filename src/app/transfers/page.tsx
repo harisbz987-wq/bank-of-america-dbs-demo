@@ -11,6 +11,7 @@ type Ben = { id: string; nickname: string; accountNumber: string; accountTitle: 
 type Transfer = { id: string; toAccountNumber: string; toAccountTitle: string; amount: number; status: string; createdAt: string; failureReason?: string | null; cbsTransactionId?: string | null; note?: string | null };
 type Match = { accountNumber: string; accountTitle: string; accountType: string; isOwn: boolean };
 type LookupState = { status: "idle" | "loading" | "done" | "error"; query: string; matches: Match[]; error?: string };
+type Limits = { dailyLimitPaisa: number; usedPaisa: number; remainingPaisa: number; perTransferLimitPaisa: number; resetsAt?: string };
 
 function accountTypeLabel(type: string) {
   return type === "CURRENT" ? "Current" : "Savings";
@@ -28,20 +29,24 @@ export default function NewTransferPage() {
   const [otp, setOtp] = useState("");
   const [pendingTransferId, setPendingTransferId] = useState<string | null>(null);
   const [demoOtp, setDemoOtp] = useState<string | null>(null);
+  const [otpMode, setOtpMode] = useState<"DEMO" | "EMAIL" | null>(null);
+  const [limits, setLimits] = useState<Limits | null>(null);
   const [msg, setMsg] = useState(""); const [err, setErr] = useState(""); const [loading, setLoading] = useState("");
 
   async function load() {
     const me = await fetch('/api/auth/me').then(r=>r.json());
     if (!me.user) { router.push('/login'); return; }
     setUser(me.user);
-    const [a,b,t] = await Promise.all([
+    const [a,b,t,l] = await Promise.all([
       fetch('/api/accounts/me').then(r=>r.json()),
       fetch('/api/beneficiaries').then(r=>r.json()),
       fetch('/api/transfers').then(r=>r.json()),
+      fetch('/api/transfers/limits').then(r=>r.ok ? r.json() : null).catch(() => null),
     ]);
     setAccounts(a.accounts || []);
     setBeneficiaries(b.items || []);
     setRecent(t.items || []);
+    if (l && typeof l.dailyLimitPaisa === "number") setLimits(l);
     if (!form.fromAccountId && a.accounts?.[0]) setForm(f=>({...f, fromAccountId: a.accounts[0].id}));
   }
   useEffect(()=>{ load(); }, []);
@@ -88,9 +93,11 @@ export default function NewTransferPage() {
     const idempotencyKey = (crypto?.randomUUID ? crypto.randomUUID() : `idem-${Date.now()}-${Math.random()}`);
     const res = await fetch('/api/transfers', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ ...form, toAccountNumber: verifiedTarget.accountNumber, amount: Number(form.amount), idempotencyKey }) });
     const data = await res.json(); setLoading('');
-    if (!res.ok) { setErr(data.error || 'Failed to initiate transfer'); return; }
+    if (!res.ok) { setErr(data.error || 'Failed to initiate transfer'); if (data.limits) setLimits(data.limits); return; }
     setPendingTransferId(data.transfer.id);
     setDemoOtp(data.demoOtp || null);
+    setOtpMode(data.otpMode || null);
+    if (data.limits) setLimits(data.limits);
     setMsg(data.message || 'OTP sent.');
     load();
   }
@@ -99,9 +106,10 @@ export default function NewTransferPage() {
     setErr(""); setMsg(""); setLoading('confirm');
     const res = await fetch(`/api/transfers/${pendingTransferId}/confirm`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ otp }) });
     const data = await res.json(); setLoading('');
-    if (!res.ok) { setErr(data.error || 'Confirmation failed'); load(); return; }
+    if (!res.ok) { setErr(data.error || 'Confirmation failed'); if (data.limits) setLimits(data.limits); load(); return; }
     setMsg(data.message || 'Transfer completed.');
-    setPendingTransferId(null); setOtp(''); setDemoOtp(null); setForm(f=>({...f, amount:'', note:''}));
+    if (data.limits) setLimits(data.limits);
+    setPendingTransferId(null); setOtp(''); setDemoOtp(null); setOtpMode(null); setForm(f=>({...f, amount:'', note:''}));
     load();
   }
 
@@ -124,7 +132,7 @@ export default function NewTransferPage() {
   }
 
   function cancelOtp() {
-    setPendingTransferId(null); setOtp(''); setDemoOtp(null);
+    setPendingTransferId(null); setOtp(''); setDemoOtp(null); setOtpMode(null);
   }
 
   if (!user) return <div className="p-8 text-[#5F6B76]" role="status">Loading...</div>;
@@ -219,7 +227,11 @@ export default function NewTransferPage() {
                   <div>
                     <label className="label" htmlFor="transfer-amount">Amount (PKR)</label>
                     <input id="transfer-amount" className="input" type="number" min="1" step="0.01" value={form.amount} onChange={e=>setForm({...form,amount:e.target.value})} placeholder="0.00" required />
-                    <p className="helper">Demo limit: PKR 200,000 per transfer.</p>
+                    <p className="helper">
+                      {limits
+                        ? `Limit per transfer: ${formatPKR(limits.perTransferLimitPaisa)} · Daily remaining: ${formatPKR(limits.remainingPaisa)} of ${formatPKR(limits.dailyLimitPaisa)}.`
+                        : "Limit per transfer: PKR 200,000 · Daily limit: PKR 500,000."}
+                    </p>
                   </div>
                   <div className="md:col-span-2">
                     <label className="label" htmlFor="transfer-note">Note (optional)</label>
@@ -246,6 +258,7 @@ export default function NewTransferPage() {
                       </dl>
                     )}
                     {demoOtp && <div className="mt-4 flex flex-wrap items-center gap-2 sm:gap-3 bg-white border border-[#D9DEE5] rounded-[6px] px-3 sm:px-4 py-3 w-full sm:w-auto"><span className="text-sm text-[#5F6B76]">Demo OTP</span><span className="font-mono text-[20px] sm:text-[22px] font-semibold tracking-[0.12em] text-[#101820] break-all">{demoOtp}</span></div>}
+                    {!demoOtp && otpMode === "EMAIL" && <p className="helper mt-4">For your security, the 6-digit code is not shown on this screen. Check the email address registered on your account.</p>}
                   </div>
                   <div>
                     <label className="label" htmlFor="transfer-otp">One-time password</label>
@@ -325,10 +338,39 @@ export default function NewTransferPage() {
               ))}
             </div>
           </div>
+          {limits && (
+            <div className="card p-4 sm:p-6">
+              <h2 className="section-title mb-4">Your transfer limits</h2>
+              <div className="space-y-3">
+                <div>
+                  <div className="flex items-center justify-between gap-3 text-sm">
+                    <span className="text-[#5F6B76]">Used today</span>
+                    <span className="font-semibold text-[#101820]">{formatPKR(limits.usedPaisa)}</span>
+                  </div>
+                  <div className="mt-2 h-2 rounded-full bg-[#EBEFF3] overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={limits.dailyLimitPaisa} aria-valuenow={Math.min(limits.usedPaisa, limits.dailyLimitPaisa)} aria-label="Daily transfer limit used">
+                    <div className="h-full bg-[#005EB8]" style={{ width: `${Math.min(100, limits.dailyLimitPaisa > 0 ? (limits.usedPaisa / limits.dailyLimitPaisa) * 100 : 0)}%` }} />
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-3 text-sm">
+                  <span className="text-[#5F6B76]">Daily limit</span>
+                  <span className="font-semibold text-[#101820]">{formatPKR(limits.dailyLimitPaisa)}</span>
+                </div>
+                <div className="flex items-center justify-between gap-3 text-sm">
+                  <span className="text-[#5F6B76]">Remaining today</span>
+                  <span className="font-semibold text-[#0B6B2E]">{formatPKR(limits.remainingPaisa)}</span>
+                </div>
+                <div className="flex items-center justify-between gap-3 text-sm">
+                  <span className="text-[#5F6B76]">Per transfer</span>
+                  <span className="font-semibold text-[#101820]">{formatPKR(limits.perTransferLimitPaisa)}</span>
+                </div>
+                <p className="text-xs text-[#5F6B76] leading-5">Daily usage resets at midnight Pakistan time. Reversed transfers restore your remaining limit.</p>
+              </div>
+            </div>
+          )}
           <div className="card p-4 sm:p-6">
             <h2 className="section-title mb-4">Transfer security</h2>
             <ul className="text-sm text-[#5F6B76] space-y-3">
-              {['Type any DBS account number or registered phone number; the recipient name is shown for verification before you send.','Balance and account ownership checked on the server.','Idempotency key prevents duplicate transfers.','OTP is required before posting to CBS.','Both sender and recipient get in-app notifications, and every status change is recorded.'].map(x=>(
+              {['Type any DBS account number or registered phone number; the recipient name is shown for verification before you send.','Balance, account ownership, per-transfer and daily limits checked on the server.','Idempotency key prevents duplicate transfers.','OTP is required before posting to CBS.','Both sender and recipient get in-app notifications, and every status change is recorded.'].map(x=>(
                 <li key={x} className="flex gap-3"><span className="mt-0.5 text-[#005EB8]"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="m5 12 4 4 10-10"/></svg></span><span>{x}</span></li>
               ))}
             </ul>

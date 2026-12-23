@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Typecheck, build and API tests (Node 22)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build production bundle
+        env:
+          # Build-time placeholders only. The integration tests start their own server
+          # with an isolated SQLite database and never touch external services.
+          DATABASE_URL: file:./ci-build.db
+          AUTH_SECRET: ci-build-placeholder-secret-0123456789abcdef
+          DEMO_MODE: "false"
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: npm run build
+
+      - name: API integration tests (demo mode + strict production mode)
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: npm run test:api

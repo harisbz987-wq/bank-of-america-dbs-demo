@@ -32,13 +32,17 @@ echo "Starting Next.js on 0.0.0.0:${PORT} ..."
 npx next start -p "$PORT" -H 0.0.0.0 &
 SERVER_PID=$!
 
-# Wait for the server and seed demo data (idempotent endpoint).
+# Wait for the server and seed demo data (idempotent endpoint, authenticated with AUTH_SECRET).
 node -e '
 const port = process.env.PORT || "7860";
+const token = process.env.AUTH_SECRET || "dev-secret";
 (async () => {
   for (let i = 0; i < 90; i++) {
     try {
-      const res = await fetch(`http://127.0.0.1:${port}/api/admin/seed`);
+      const res = await fetch(`http://127.0.0.1:${port}/api/admin/seed`, {
+        method: "POST",
+        headers: { "x-seed-token": token },
+      });
       if (res.ok) {
         console.log("Demo data seeded:", await res.text());
         process.exit(0);
